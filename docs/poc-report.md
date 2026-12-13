@@ -23,6 +23,10 @@
 | P0-G | timeout/cancel/后台进程终止、inspect 确认缺失 | 待测 | 待测 | T07/T10 |
 | P0-H | runtime 断线/恢复、unknown exit 拒绝继续 | 待测 | 待测 | T13 |
 
+## Memory / Swap 探针（#5）
+
+- 本地与模拟测试分别覆盖 cgroup 数字解析、证据归因和 Go 截止后的精确容器清理。真实压力、guest 可用 swap 和独立宿主 watchdog 证据由 #9 保存。
+
 ## 本轮代码及本地测试（非实机证据）
 
 - `make check`：Go 格式、vet、race、Python helper 单测通过。

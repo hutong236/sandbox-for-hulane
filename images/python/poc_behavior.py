@@ -5,12 +5,14 @@ on a dedicated disposable node, after the basic isolation and limit probes.
 """
 import errno
 import io
+import json
 import os
 import select
+import signal
 import sys
 import time
 
-from poc_helper import require, limits, cgroup_root, write_file, read_file, WORKSPACE
+from poc_helper import require, isolation, limits, cgroup_root, write_file, read_file, WORKSPACE
 
 
 def other_pids(root='/proc', current=None):
@@ -167,10 +169,169 @@ def pid_pressure():
     print('pid-pressure-ok')
 
 
+
+MEMORY_MAX = 512 << 20
+WORKER_BYTES = 520 << 20
+
+
+def read_small(path):
+    with open(path, encoding="ascii") as source:
+        raw = source.read(16385)
+    require(len(raw) <= 16384, "oversize cgroup or proc reading")
+    return raw
+
+
+def metric_uint(raw):
+    require(0 < len(raw) <= 20 and raw.isascii() and raw.isdecimal(),
+            "invalid integer metric")
+    result = int(raw)
+    require(result < 1 << 64, "out-of-range integer metric")
+    return result
+
+
+def parse_memory_events(raw, required):
+    parsed = {}
+    for row in raw.splitlines():
+        fields = row.split()
+        require(len(fields) == 2 and fields[0] not in parsed,
+                "malformed or duplicate event counter")
+        name, value = fields
+        parsed[name] = metric_uint(value)
+    require(all(name in parsed for name in required), "missing event counter")
+    return {name: parsed[name] for name in required}
+
+
+def active_guest_swap(raw):
+    rows = raw.splitlines()
+    require(rows and rows[0].split() == ["Filename", "Type", "Size", "Used", "Priority"],
+            "unrecognized guest swap table")
+    for row in rows[1:]:
+        fields = row.split()
+        require(len(fields) == 5 and metric_uint(fields[2]) > 0,
+                "unrecognized guest swap entry")
+    return len(rows) > 1
+
+
+def memory_snapshot(read_metric, pid, active_swap):
+    occupants = [metric_uint(line) for line in read_metric("cgroup.procs").split()]
+    require(pid in occupants, "probe PID absent from reported cgroup")
+    memory = parse_memory_events(read_metric("memory.events.local"), ("max", "oom", "oom_kill"))
+    swap = parse_memory_events(read_metric("memory.swap.events"), ("high", "max", "fail"))
+    limit = metric_uint(read_metric("memory.max").strip())
+    swap_limit = metric_uint(read_metric("memory.swap.max").strip())
+    require(limit == MEMORY_MAX and swap_limit == 0, "memory or swap limit mismatch")
+    try:
+        swap_peak = metric_uint(read_metric("memory.swap.peak").strip())
+    except FileNotFoundError:
+        swap_peak = None
+    return {
+        "current": metric_uint(read_metric("memory.current").strip()),
+        "max": limit,
+        "max_events": memory["max"],
+        "oom": memory["oom"],
+        "oom_kill": memory["oom_kill"],
+        "swap_current": metric_uint(read_metric("memory.swap.current").strip()),
+        "swap_max": swap_limit,
+        "swap_peak": swap_peak,
+        "swap_high_events": swap["high"],
+        "swap_max_events": swap["max"],
+        "swap_fail_events": swap["fail"],
+        "active_swap": active_swap,
+    }
+
+
+def memory_worker():
+    deadline = time.monotonic() + 4
+    block_size = 2 << 20
+    page_size = os.sysconf("SC_PAGESIZE")
+    blocks = []
+    for _ in range(WORKER_BYTES // block_size):
+        if time.monotonic() >= deadline:
+            return 3
+        block = bytearray(block_size)
+        for offset in range(0, block_size, page_size):
+            block[offset] = 1
+        blocks.append(block)
+    return 0
+
+
+def stop_memory_worker(pid):
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    return os.waitpid(pid, 0)[1]
+
+
+def emit_memory_evidence(before, after, status, peak, abort=None):
+    worker_signal = os.WTERMSIG(status) if os.WIFSIGNALED(status) else 0
+    evidence = {"before": before, "after": after, "worker_signal": worker_signal,
+                "sampled_swap_max": peak}
+    if abort is not None:
+        evidence["abort"] = abort
+    print(json.dumps(evidence, separators=(",", ":")))
+
+
+def memory_pressure():
+    isolation(emit=False)
+    limits(emit=False)
+    require(not other_pids(), "memory probe requires an idle fixture")
+    available = [line.split() for line in read_small("/proc/meminfo").splitlines()
+                 if line.startswith("MemAvailable:")]
+    require(len(available) == 1 and len(available[0]) == 3 and available[0][2] == "kB"
+            and metric_uint(available[0][1]) >= 1024 * 1024, "guest memory headroom unverified")
+    root = cgroup_root()
+    original = os.stat(root)
+    def read_metric(name):
+        require(os.path.samestat(original, os.stat(root)), "probe cgroup changed")
+        return read_small(os.path.join(root, name))
+
+    before = memory_snapshot(read_metric, os.getpid(), active_guest_swap(read_small("/proc/swaps")))
+    if before["swap_current"] or before["swap_peak"]:
+        emit_memory_evidence(before, before, 0, before["swap_current"], "swap_observed")
+        return
+    require(before["current"] <= 128 << 20, "memory probe baseline too high")
+    max_swap_seen = 0
+    child = os.fork()
+    if child == 0:
+        code = 4
+        try:
+            code = memory_worker()
+        finally:
+            os._exit(code)
+
+    status = None
+    abort = None
+    deadline = time.monotonic() + 6
+    try:
+        while time.monotonic() < deadline:
+            sampled_swap = metric_uint(read_metric("memory.swap.current").strip())
+            max_swap_seen = max(max_swap_seen, sampled_swap)
+            if sampled_swap:
+                abort = "swap_observed"
+                status = stop_memory_worker(child)
+                break
+            observed = metric_uint(read_metric("memory.current").strip())
+            require(observed <= MEMORY_MAX + (16 << 20),
+                    "pressure exceeded the approved observable limit")
+            done, state = os.waitpid(child, os.WNOHANG)
+            if done == child:
+                status = state
+                break
+            time.sleep(0.025)
+        require(status is not None, "memory worker deadline expired")
+        require(not other_pids(), "memory probe left residual processes")
+        after = memory_snapshot(read_metric, os.getpid(), active_guest_swap(read_small("/proc/swaps")))
+        emit_memory_evidence(before, after, status, max_swap_seen, abort)
+    finally:
+        if status is None:
+            stop_memory_worker(child)
+
 if __name__ == '__main__':
     commands = {'idle': idle, 'background-fixture': background_fixture,
                 'background-detect': background_detect, 'tmpfs-pressure': tmpfs_pressure,
-                'cpu-pressure': cpu_pressure, 'pid-pressure': pid_pressure}
+                'cpu-pressure': cpu_pressure, 'pid-pressure': pid_pressure,
+                'memory-pressure': memory_pressure}
     try:
         require(len(sys.argv) == 2 and sys.argv[1] in commands, 'invalid behavior command')
         commands[sys.argv[1]]()

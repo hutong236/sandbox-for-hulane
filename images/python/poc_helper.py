@@ -138,7 +138,7 @@ def mounts():
     return {row[4]: (set(row[5].split(",")), row[row.index("-") + 1]) for row in rows}
 
 
-def isolation():
+def isolation(emit=True):
     require(os.getuid() == 1000 and os.getgid() == 1000, "uid/gid mismatch")
     with open("/proc/self/status", encoding="utf-8") as f:
         fields = dict(line.rstrip().split(":", 1) for line in f if ":" in line)
@@ -162,7 +162,8 @@ def isolation():
     require("ro" in m["/"][0], "root mount not read-only")
     for path in ("/Users", "/host", "/run/host-services"):
         require(not any(p == path or p.startswith(path + "/") for p in m), "host mount present")
-    print("isolation-ok")
+    if emit:
+        print("isolation-ok")
 
 
 def cgroup_root():

@@ -117,6 +117,26 @@ func TestReportRequiresEverySelectedProbe(t *testing.T) {
 	if !r.AutomatedPass || r.G0Passed {
 		t.Fatal("complete report did not pass")
 	}
+	r.MemoryPressureRequested = true
+	for _, id := range []string{"P0-D-memory-pressure", "P0-D-memory-pressure-cleanup", "P0-D-memory"} {
+		r.ok(id, "fixture")
+	}
+	r.add("P0-D-swap", "PENDING", "fixture")
+	r.finish()
+	if r.AutomatedPass {
+		t.Fatal("selected memory pressure accepted incomplete swap evidence")
+	}
+	r.ok("P0-D-swap", "fixture")
+	r.finish()
+	if r.AutomatedPass {
+		t.Fatal("selected memory pressure accepted duplicate swap evidence")
+	}
+	r.Checks = r.Checks[:len(r.Checks)-2]
+	r.ok("P0-D-swap", "fixture")
+	r.finish()
+	if !r.AutomatedPass || r.G0Passed {
+		t.Fatal("complete memory pressure report did not pass")
+	}
 	r.ok("P0-D-cpu", "duplicate")
 	r.finish()
 	if r.AutomatedPass {

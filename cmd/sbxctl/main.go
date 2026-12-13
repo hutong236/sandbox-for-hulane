@@ -19,7 +19,7 @@ func run(args []string) int {
 		return 0
 	}
 	if len(args) == 0 || (args[0] != "doctor" && args[0] != "poc" && args[0] != "poc-recover") {
-		fmt.Fprintln(os.Stderr, "usage: sbxctl version | doctor --socket /absolute/path | poc --socket /absolute/path --expect-kiri-version VERSION --image REPO@sha256:DIGEST --dedicated-test-node [--pressure] | poc-recover --socket PATH --expect-kiri-version VERSION --image REPO@sha256:DIGEST --name NAME --id ID --dedicated-test-node --confirm-remove")
+		fmt.Fprintln(os.Stderr, "usage: sbxctl version | doctor --socket /absolute/path | poc --socket /absolute/path --expect-kiri-version VERSION --image REPO@sha256:DIGEST --dedicated-test-node [--pressure] [--memory-pressure --confirm-memory-watchdog] | poc-recover --socket PATH --expect-kiri-version VERSION --image REPO@sha256:DIGEST --name NAME --id ID --dedicated-test-node --confirm-remove")
 		return 2
 	}
 	f := flag.NewFlagSet(args[0], flag.ContinueOnError)
@@ -49,6 +49,8 @@ func run(args []string) int {
 		version := f.String("expect-kiri-version", "", "exact approved KiriVersion")
 		image := f.String("image", "", "approved locally available fixture image repo@sha256:digest")
 		dedicated := f.Bool("dedicated-test-node", false, "acknowledge isolated disposable node and synthetic data only")
+		memoryPressure := f.Bool("memory-pressure", false, "opt in to the bounded memory and swap probe on an approved node")
+		confirmMemoryWatchdog := f.Bool("confirm-memory-watchdog", false, "confirm a separate host watchdog and approved memory budget")
 		pressure := f.Bool("pressure", false, "opt in to bounded CPU/PID/tmpfs pressure on dedicated node")
 		if f.Parse(args[1:]) != nil || f.NArg() != 0 {
 			return 2
@@ -57,7 +59,7 @@ func run(args []string) int {
 		defer stop()
 		ctx, cancel := context.WithTimeout(sigctx, 5*time.Minute)
 		defer cancel()
-		report := kiri.RunPOC(ctx, kiri.POCOptions{Socket: *socket, ExpectedKiriVersion: *version, Image: *image, DedicatedTestNode: *dedicated, Pressure: *pressure, Announce: os.Stderr})
+		report := kiri.RunPOC(ctx, kiri.POCOptions{Socket: *socket, ExpectedKiriVersion: *version, Image: *image, DedicatedTestNode: *dedicated, Pressure: *pressure, MemoryPressure: *memoryPressure, ConfirmMemoryWatchdog: *confirmMemoryWatchdog, Announce: os.Stderr})
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
 		if err := enc.Encode(report); err != nil {
