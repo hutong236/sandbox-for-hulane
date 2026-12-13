@@ -25,24 +25,36 @@ def components(path):
     return parts
 
 
+def checked_directory(fd, device=None):
+    info = os.fstat(fd)
+    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
+            or info.st_mode & 0o022 or (device is not None and info.st_dev != device)):
+        raise ValueError("unsafe directory owner, permissions or filesystem")
+    return info.st_dev
+
+
 def parent_fd(root, path):
     parts = components(path)
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
     fd = os.open(root, flags)
     try:
+        device = checked_directory(fd)
         for part in parts[:-1]:
             new_fd = os.open(part, flags, dir_fd=fd)
             os.close(fd)
             fd = new_fd
+            checked_directory(fd, device)
         return fd, parts[-1]
     except BaseException:
         os.close(fd)
         raise
 
 
-def regular(info):
+def regular(info, device=None):
     if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.getuid():
         raise ValueError("not an owned, single-link regular file")
+    if device is not None and info.st_dev != device:
+        raise ValueError("file crosses filesystem boundary")
     if info.st_mode & (stat.S_ISUID | stat.S_ISGID | stat.S_ISVTX):
         raise ValueError("special file mode")
     if info.st_size > LIMIT:
@@ -52,10 +64,15 @@ def regular(info):
 def read_file(root, path, output):
     parent, name = parent_fd(root, path)
     try:
-        regular(os.stat(name, dir_fd=parent, follow_symlinks=False))
+        device = os.fstat(parent).st_dev
+        before = os.stat(name, dir_fd=parent, follow_symlinks=False)
+        regular(before, device)
         fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=parent)
         with os.fdopen(fd, "rb") as src:
-            regular(os.fstat(src.fileno()))
+            opened = os.fstat(src.fileno())
+            regular(opened, device)
+            if (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino):
+                raise ValueError("file changed during open")
             data = src.read(LIMIT + 1)
             if len(data) > LIMIT:
                 raise ValueError("file too large")
@@ -69,8 +86,9 @@ def write_file(root, path, source):
     tmp = ".hulane-" + secrets.token_hex(16)
     made = False
     try:
+        device = os.fstat(parent).st_dev
         try:
-            regular(os.stat(name, dir_fd=parent, follow_symlinks=False))
+            regular(os.stat(name, dir_fd=parent, follow_symlinks=False), device)
         except FileNotFoundError:
             pass
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=parent)
@@ -87,12 +105,18 @@ def write_file(root, path, source):
                 out.write(data)
             out.flush()
             os.fsync(out.fileno())
+            temp_info = os.fstat(out.fileno())
+            regular(temp_info, device)
         # No symlink following in rename; reject unexpected destination at
         # the boundary. Concurrent hostile writers are outside this fixture.
         try:
-            regular(os.stat(name, dir_fd=parent, follow_symlinks=False))
+            regular(os.stat(name, dir_fd=parent, follow_symlinks=False), device)
         except FileNotFoundError:
             pass
+        observed = os.stat(tmp, dir_fd=parent, follow_symlinks=False)
+        regular(observed, device)
+        if (observed.st_dev, observed.st_ino) != (temp_info.st_dev, temp_info.st_ino):
+            raise ValueError("temporary file changed before rename")
         os.rename(tmp, name, src_dir_fd=parent, dst_dir_fd=parent)
         made = False
     finally:
@@ -141,13 +165,17 @@ def isolation():
     print("isolation-ok")
 
 
-def limits():
+def cgroup_root():
     # Kiri uses cgroup v2; inaccessible/missing controls are a blocking result.
     with open("/proc/self/cgroup", encoding="utf-8") as f:
         groups = [line.strip().split(":", 2) for line in f]
     rel = next(g[2] for g in groups if g[:2] == ["0", ""])
     require(rel.startswith("/") and ".." not in rel.split("/"), "invalid cgroup path")
-    root = os.path.join("/sys/fs/cgroup", rel.lstrip("/"))
+    return os.path.join("/sys/fs/cgroup", rel.lstrip("/"))
+
+
+def limits(emit=True):
+    root = cgroup_root()
     def cg(name):
         with open(os.path.join(root, name), encoding="utf-8") as f:
             return f.read().strip()
@@ -168,7 +196,8 @@ def limits():
         require(info.f_blocks * info.f_frsize == size << 20, "tmpfs capacity mismatch: " + path)
     require(os.stat("/workspace").st_uid == 1000 and os.stat("/home/sandbox").st_uid == 1000, "tmpfs ownership mismatch")
     require(stat.S_IMODE(os.stat("/workspace").st_mode) == 0o700, "workspace mode mismatch")
-    print("limits-ok")
+    if emit:
+        print("limits-ok")
 
 
 def negative():

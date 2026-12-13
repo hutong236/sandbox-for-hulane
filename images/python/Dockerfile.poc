@@ -7,7 +7,7 @@ RUN mkdir -p /workspace /home/sandbox /opt/hulane /readonly-probe \
     && chown 1000:1000 /workspace /home/sandbox \
     && chmod 0700 /workspace /home/sandbox \
     && chmod 0777 /readonly-probe
-COPY --chmod=0444 poc_init.py poc_helper.py /opt/hulane/
+COPY --chmod=0444 poc_init.py poc_helper.py poc_behavior.py /opt/hulane/
 ENV HOME=/home/sandbox PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 USER 1000:1000
 WORKDIR /workspace

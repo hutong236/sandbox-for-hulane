@@ -89,3 +89,7 @@ Plan §8 是状态机基线。观察状态由实际 runtime 与 DB CAS 决定；
 | G5 | 每平台 T01–T18、安全审查、SBOM/checksum、安装卸载和合成 Mall AIOps 演示 |
 
 性能目标按 Plan：warm create p95 ≤1s、简单 exec p95 ≤300ms，记录冷启动独立数据。目标不是已有测量。26–41 人日为原 Plan 估算，需 Phase 0 后重新评估。发行版支持矩阵必须依据实测，Windows 与 Kubernetes 暂不纳入 P0。升级先 drain、备份、重新探针；不安全时停止准入。
+
+## Phase 0 第二轮实施记录（v0.0.3-dev）
+
+本轮在原 Plan 与门禁不变的前提下，继续实现 `poc-v2`：固定后台子进程探针、显式 `--pressure` CPU/PID/tmpfs 行为检查、精确 ID 的 `poc-recover`、必需探针/回收结果完整性检查和文件 Helper 目录约束。详见 [操作指南](phase0.md) 与 [验证报告](poc-report.md)。仍无真实 Kiri 环境，不开放任何业务执行 API；不锁定未经实际验证的 SDK，不标记 P0-01～P0-05 或 G0 为已完成。

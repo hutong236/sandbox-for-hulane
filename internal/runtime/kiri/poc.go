@@ -15,16 +15,18 @@ import (
 	"time"
 )
 
-const PolicyRevision = "poc-v1"
+const PolicyRevision = "poc-v2"
 const labelKey = "org.hulane.phase0.run"
 const python = "/usr/local/bin/python3"
 const helper = "/opt/hulane/poc_helper.py"
+const behavior = "/opt/hulane/poc_behavior.py"
 const initScript = "/opt/hulane/poc_init.py"
 
 // POCOptions is intentionally administrator-only, not a service/Agent API.
 type POCOptions struct {
 	Socket, ExpectedKiriVersion, Image string
 	DedicatedTestNode                  bool
+	Pressure                           bool
 	// Announce is called before create. Operators should retain stderr for crash recovery.
 	Announce io.Writer
 }
@@ -46,6 +48,7 @@ type POCReport struct {
 	Containers        []string  `json:"container_names,omitempty"`
 	AutomatedPass     bool      `json:"automated_probes_pass"`
 	G0Passed          bool      `json:"g0_passed"`
+	PressureRequested bool      `json:"pressure_requested"`
 }
 
 func (r *POCReport) add(id, status, detail string) {
@@ -54,9 +57,23 @@ func (r *POCReport) add(id, status, detail string) {
 func (r *POCReport) ok(id, detail string)      { r.add(id, "PASS", detail) }
 func (r *POCReport) fail(id string, err error) { r.add(id, "FAIL", err.Error()) }
 func (r *POCReport) finish() {
+	// A report with missing or duplicate mandatory results must not pass.
+	required := []string{"P0-A", "P0-image", "P0-B-stream", "P0-C/E-basic", "P0-D-basic", "P0-F-basic", "P0-B-cleanup", "P0-B", "P0-G-timeout-cleanup", "P0-G-timeout", "P0-G-cancel-cleanup", "P0-G-cancel", "P0-G-background-cleanup", "P0-G-background"}
+	if r.PressureRequested {
+		required = append(required, "P0-D-pressure-cleanup", "P0-D-cpu", "P0-D-pids", "P0-D-tmpfs", "P0-D-pressure")
+	}
+	seen := make(map[string]int)
 	r.AutomatedPass = true
 	for _, c := range r.Checks {
-		if c.Status == "FAIL" {
+		if c.Status == "FAIL" || (c.Status != "PASS" && c.Status != "PENDING") {
+			r.AutomatedPass = false
+		}
+		if c.Status == "PASS" {
+			seen[c.ID]++
+		}
+	}
+	for _, id := range required {
+		if seen[id] != 1 {
 			r.AutomatedPass = false
 		}
 	}
@@ -254,6 +271,11 @@ func (c *client) withContainer(ctx context.Context, opt POCOptions, r *POCReport
 		return err
 	}
 	knownID = result.ID
+	if objectIDRE.MatchString(knownID) && opt.Announce != nil {
+		if _, err = fmt.Fprintf(opt.Announce, "phase0: %s name=%s id=%s label=%s=%s\n", id, name, knownID, labelKey, run); err != nil {
+			return err
+		}
+	}
 	if !objectIDRE.MatchString(result.ID) || len(result.Warnings) != 0 {
 		return errors.New("invalid create response or runtime warnings")
 	}
@@ -298,9 +320,9 @@ func (c *client) checkExec(ctx context.Context, id string, argv []string, stdin,
 }
 
 // RunPOC executes only fixed probes. It never marks G0 or the business service ready.
-// Independent manual resource pressure, host-boundary and restart tests remain mandatory.
+// Independent memory/swap pressure, host-boundary and restart tests remain mandatory.
 func RunPOC(ctx context.Context, opt POCOptions) (r POCReport) {
-	r = POCReport{StartedAt: time.Now().UTC(), Platform: runtime.GOOS + "/" + runtime.GOARCH, Image: opt.Image, Policy: PolicyRevision, Checks: []Check{}}
+	r = POCReport{StartedAt: time.Now().UTC(), Platform: runtime.GOOS + "/" + runtime.GOARCH, Image: opt.Image, Policy: PolicyRevision, PressureRequested: opt.Pressure, Checks: []Check{}}
 	defer r.finish() // r is the named result; deferred mutation is included in the report.
 	if !opt.DedicatedTestNode || !digestRE.MatchString(opt.Image) || strings.TrimSpace(opt.ExpectedKiriVersion) == "" {
 		r.fail("P0-input", errors.New("dedicated node acknowledgement, approved repository@sha256 digest and exact Kiri version required"))
@@ -363,7 +385,7 @@ func RunPOC(ctx context.Context, opt POCOptions) (r POCReport) {
 		if err := c.checkExec(ctx, container, []string{python, helper, "limits"}, nil, []byte("limits-ok\n"), nil, 0); err != nil {
 			return err
 		}
-		r.ok("P0-D-basic", "guest cgroup limits and tmpfs capacity; pressure test still manual")
+		r.ok("P0-D-basic", "guest cgroup limits and tmpfs capacity; full memory/swap enforcement still manual")
 		payload := []byte{0, 255, 1, 254, '\n'}
 		if err := c.checkExec(ctx, container, []string{python, helper, "write", "roundtrip.bin"}, payload, []byte("written\n"), nil, 0); err != nil {
 			return err
@@ -412,11 +434,49 @@ func RunPOC(ctx context.Context, opt POCOptions) (r POCReport) {
 		return
 	}
 	r.ok("P0-G-cancel", "client cancellation followed by whole-container cleanup")
-	r.add("P0-D-pressure", "PENDING", "CPU/memory/swap/PID exhaustion and actual tmpfs enforcement on dedicated host")
+	err = c.withContainer(ctx, opt, &r, "P0-G-background", func(ctx context.Context, container string) error {
+		if err := c.checkExec(ctx, container, []string{python, helper, "isolation"}, nil, []byte("isolation-ok\n"), nil, 0); err != nil {
+			return err
+		}
+		for _, step := range []struct{ command, output string }{{"idle", "idle-ok"}, {"background-fixture", "background-started"}, {"background-detect", "background-detected"}} {
+			if err := c.checkExec(ctx, container, []string{python, behavior, step.command}, nil, []byte(step.output+"\n"), nil, 0); err != nil {
+				return err
+			}
+		}
+		return nil // never reuse; defer destroys the whole container
+	})
+	if err != nil {
+		r.fail("P0-G-background", err)
+		return
+	}
+	r.ok("P0-G-background", "idle baseline, bounded detached child detected, whole container removed; independent host evidence still required")
+	if opt.Pressure {
+		err = c.withContainer(ctx, opt, &r, "P0-D-pressure", func(ctx context.Context, container string) error {
+			if err := c.checkExec(ctx, container, []string{python, helper, "isolation"}, nil, []byte("isolation-ok\n"), nil, 0); err != nil {
+				return err
+			}
+			for _, step := range []struct{ id, command, output string }{{"P0-D-cpu", "cpu-pressure", "cpu-pressure-ok"}, {"P0-D-pids", "pid-pressure", "pid-pressure-ok"}, {"P0-D-tmpfs", "tmpfs-pressure", "tmpfs-pressure-ok"}} {
+				if err := c.checkExec(ctx, container, []string{python, behavior, step.command}, nil, []byte(step.output+"\n"), nil, 0); err != nil {
+					r.fail(step.id, err)
+					return err
+				}
+				r.ok(step.id, "bounded fixture verified runtime behavior")
+			}
+			return c.checkExec(ctx, container, []string{python, behavior, "idle"}, nil, []byte("idle-ok\n"), nil, 0)
+		})
+		if err != nil {
+			r.fail("P0-D-pressure", err)
+			return
+		}
+		r.ok("P0-D-pressure", "CPU throttling, PID rejection and tmpfs ENOSPC observed; cleanup confirmed")
+	} else {
+		r.add("P0-D-pressure", "PENDING", "optional --pressure not requested; CPU/PID/tmpfs behavior not run")
+	}
+	r.add("P0-D-memory-swap", "PENDING", "actual memory enforcement and swap behavior require independent dedicated host test")
 	r.add("P0-E-host-boundary", "PENDING", "verify host loopback, socket/SSH forwarding, host namespace and filesystem boundary independently")
 	r.add("P0-F-review", "PENDING", "review helper FD races and approved production image/SBOM")
-	r.add("P0-G-background", "PENDING", "verify detached descendants and PID1 behavior independently")
-	r.add("P0-H", "PENDING", "operator-controlled runtime disconnect/recovery; no daemon stop from this tool")
+	r.add("P0-G-host-confirm", "PENDING", "independent host evidence for descendant removal and PID1 behavior")
+	r.add("P0-H", "PENDING", "operator-controlled runtime disconnect/recovery via poc-recover; no daemon stop from this tool")
 	r.add("G0", "PENDING", "both platforms, release pin, SDK/MCP compatibility, manual evidence and sign-off required")
 	return
 }

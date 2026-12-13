@@ -1,4 +1,4 @@
-# Phase 0 POC 验证报告（v0.0.2-dev）
+# Phase 0 POC 验证报告（v0.0.3-dev）
 
 实机状态：BLOCKED / NOT RUN。开发环境 Linux amd64 / Go 1.23.2 无 Kiri daemon 或 socket；未安装 Kiri、未构建或拉取真实 fixture 镜像。不要将 mock 单测填作实机通过。macOS 与 Linux 专用 VM 分别填写。
 
@@ -32,3 +32,10 @@
 - 实际 Kiri 镜像构建、内核隔离、SDK 与 MCP 协议、压力/后台进程/断线恢复均未通过 G0。自动探针输出 `g0_passed=false`。详见 [Phase 0 指南](phase0.md)。
 
 每次记录实际请求、退出码、运行时状态及脱敏证据路径。标记 PASS/FAIL/BLOCKED，列失败复现、修复责任人、替代方案和是否阻断。任一强制项未通过不能进入可执行服务开发门禁 G0；不得因不兼容而降级安全策略。
+
+## 第二轮本地验证（非真实 Kiri）
+
+- `make check`、`make build`；Go 新增恢复矩阵（错误版本、镜像、标签、缺确认、ID/名称冲突、断线、删除失败与成功/已缺失）及报告必需项完整性测试。
+- Python 本地新增合成 `/proc` 进程列表、stat 解析、缺少 PID 1/自身拒绝、可被组/其他用户写入的父目录拒绝测试；未在宿主运行压力或后台 fork fixture。
+- 新代码待实机：后台子进程身份/脱离会话/PPID 与容器回收；可选 CPU/PID/tmpfs 压力；断线后按原始 ID 清理。内存/swap、宿主边界、生产 Go Helper 和依赖锁定仍待办。
+- 证据要求：`poc-v2` 和新批准 fixture digest；默认与 `--pressure` 两类报告分开保存；不能用本地模拟证明 G0。上一轮 GitHub CI 已成功（mock/local）；本轮真实 Kiri 仍 BLOCKED。

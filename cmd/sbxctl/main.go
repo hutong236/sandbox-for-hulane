@@ -15,27 +15,49 @@ import (
 
 func run(args []string) int {
 	if len(args) == 1 && args[0] == "version" {
-		fmt.Println("sandbox-for-hulane v0.0.2-dev")
+		fmt.Println("sandbox-for-hulane v0.0.3-dev")
 		return 0
 	}
-	if len(args) == 0 || (args[0] != "doctor" && args[0] != "poc") {
-		fmt.Fprintln(os.Stderr, "usage: sbxctl version | doctor --socket /absolute/path | poc --socket /absolute/path --expect-kiri-version VERSION --image REPO@sha256:DIGEST --dedicated-test-node")
+	if len(args) == 0 || (args[0] != "doctor" && args[0] != "poc" && args[0] != "poc-recover") {
+		fmt.Fprintln(os.Stderr, "usage: sbxctl version | doctor --socket /absolute/path | poc --socket /absolute/path --expect-kiri-version VERSION --image REPO@sha256:DIGEST --dedicated-test-node [--pressure] | poc-recover --socket PATH --expect-kiri-version VERSION --image REPO@sha256:DIGEST --name NAME --id ID --dedicated-test-node --confirm-remove")
 		return 2
 	}
 	f := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	socket := f.String("socket", "", "explicit Kiri Unix socket (direct path)")
+	if args[0] == "poc-recover" {
+		version := f.String("expect-kiri-version", "", "exact original approved KiriVersion")
+		image := f.String("image", "", "exact original approved fixture digest")
+		name := f.String("name", "", "exact original POC container name")
+		id := f.String("id", "", "full original container ID")
+		dedicated := f.Bool("dedicated-test-node", false, "acknowledge original dedicated node")
+		confirm := f.Bool("confirm-remove", false, "explicitly authorize removal of this exact POC object")
+		if f.Parse(args[1:]) != nil || f.NArg() != 0 {
+			return 2
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+		defer cancel()
+		report, err := kiri.RecoverPOC(ctx, kiri.RecoveryOptions{Socket: *socket, ExpectedKiriVersion: *version, Image: *image, Name: *name, ID: *id, DedicatedTestNode: *dedicated, ConfirmRemove: *confirm})
+		if e := json.NewEncoder(os.Stdout).Encode(report); e != nil {
+			return 2
+		}
+		if err != nil {
+			return 1
+		}
+		return 0
+	}
 	if args[0] == "poc" {
 		version := f.String("expect-kiri-version", "", "exact approved KiriVersion")
 		image := f.String("image", "", "approved locally available fixture image repo@sha256:digest")
 		dedicated := f.Bool("dedicated-test-node", false, "acknowledge isolated disposable node and synthetic data only")
+		pressure := f.Bool("pressure", false, "opt in to bounded CPU/PID/tmpfs pressure on dedicated node")
 		if f.Parse(args[1:]) != nil || f.NArg() != 0 {
 			return 2
 		}
 		sigctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		ctx, cancel := context.WithTimeout(sigctx, 3*time.Minute)
+		ctx, cancel := context.WithTimeout(sigctx, 5*time.Minute)
 		defer cancel()
-		report := kiri.RunPOC(ctx, kiri.POCOptions{Socket: *socket, ExpectedKiriVersion: *version, Image: *image, DedicatedTestNode: *dedicated, Announce: os.Stderr})
+		report := kiri.RunPOC(ctx, kiri.POCOptions{Socket: *socket, ExpectedKiriVersion: *version, Image: *image, DedicatedTestNode: *dedicated, Pressure: *pressure, Announce: os.Stderr})
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
 		if err := enc.Encode(report); err != nil {

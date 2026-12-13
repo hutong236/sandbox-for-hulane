@@ -39,6 +39,13 @@ class HelperTests(unittest.TestCase):
             self.assertEqual(f.read(), b"old")
         self.assertEqual(os.listdir(self.root), ["data"])
 
+    def test_writable_parent_rejected(self):
+        os.mkdir(self.root + "/unsafe", 0o700)
+        os.chmod(self.root + "/unsafe", 0o777)
+        with self.assertRaises(ValueError):
+            h.write_file(self.root, "unsafe/x", io.BytesIO(b"data"))
+        self.assertEqual(os.listdir(self.root + "/unsafe"), [])
+
     def test_nested(self):
         os.mkdir(self.root + "/sub")
         h.write_file(self.root, "sub/x", io.BytesIO(b"data"))

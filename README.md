@@ -2,7 +2,7 @@
 
 基于 Kiri 的独立 Agent Sandbox 工具。Go 控制面，Kiri 容器运行时，计划支持 REST / CLI / MCP。项目不包含 LLM 框架、镜像构建服务或原生容器内核。
 
-**状态：v0.0.2-dev，Phase 0 POC 开发中。** 已增加管理员专用 `sbxctl poc`、固定 Python POC 镜像模板、协议/文件 Helper 与模拟测试；真实 Kiri 尚未验证。没有可用的沙箱执行、文件上传、MCP 或数据库功能。不得部署为生产沙箱；普通容器共享内核，不是独立 MicroVM。
+**状态：v0.0.3-dev，Phase 0 POC 开发中。** 已增加管理员专用 `sbxctl poc`、固定 Python POC 镜像模板、协议/文件 Helper 与模拟测试；第二轮增加后台残留探针、显式启用的 CPU/PID/tmpfs 压力探针、按原始 ID 恢复清理与报告完整性门禁。真实 Kiri 尚未验证。没有可用的沙箱执行、文件上传、MCP 或数据库功能。不得部署为生产沙箱；普通容器共享内核，不是独立 MicroVM。
 
 ## 文档导航
 
