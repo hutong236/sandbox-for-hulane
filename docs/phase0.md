@@ -6,6 +6,7 @@
 
 | 模块 | 已实现 | 尚待验证/开发 |
 |---|---|---|
+| Go File Helper（#2） | 独立 Linux 文件读写原型及测试，使用可信串行工作区 | #9 验证镜像内传输、挂载及系统调用策略，#17 处理生产集成 |
 | `sbxctl doctor` | 只读 ping/version、API 版本交集、拒绝非 Kiri/非 Unix socket | 发行版、socket 权限签核 |
 | `sbxctl poc` | 显式版本、镜像 digest、专用节点确认；固定探针和 JSON 报告 | Mac/Linux 分别真实运行 |
 | `internal/runtime/kiri/client.go` | 标准库 Unix HTTP、API 1.41–1.47 候选窗口、Docker upgrade、严格 multiplex、4 MiB capture、stdin half-close、ExecInspect | SDK 选型、真实版本兼容测试；候选窗口不代表已支持所有版本 |

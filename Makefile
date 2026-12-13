@@ -5,6 +5,7 @@ build:
 	go build -trimpath -o bin/sbxctl ./cmd/sbxctl
 	go build -trimpath -o bin/sandbox-mcp ./cmd/sandbox-mcp
 	go build -trimpath -o bin/sandbox-init ./cmd/sandbox-init
+	go build -trimpath -o bin/sandbox-file-helper ./cmd/sandbox-file-helper
 test:
 	go test ./...
 test-helper:

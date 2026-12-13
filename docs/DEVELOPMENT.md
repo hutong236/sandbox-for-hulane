@@ -48,7 +48,7 @@ P0：可信操作者、单机、离线执行、每任务沙箱、串行命令、
 
 ### 3.3 文件与工作区
 
-路径仅相对 /workspace；拒绝绝对路径、空组件、`.`/`..`、NUL、链接、设备、特殊权限与歧义编码。解析 JSON/URL 一次并严格限制长度。使用经验证的可信 helper，以固定目录 fd 安全打开、逐层不跟随链接、普通文件检查、临时文件+原子 rename；禁止用户 tar。文件接口互斥、单文件 16 MiB、累计上传和下载各 64 MiB、tmpfs 128 MiB（计入 RAM），大数据必须批准更大 profile。不要单靠字符串或 inspect 证明安全。archive fallback 只有单独验证后才可启用。artifact 使用随机 ID、0700/0600、大小/所有权/TTL 约束，服务端不执行用户内容。
+路径仅相对 /workspace；拒绝绝对路径、空组件、`.`/`..`、NUL、链接、设备、特殊权限与歧义编码。解析 JSON/URL 一次并严格限制长度。使用经验证的可信 helper，以固定目录 fd 安全打开、逐层不跟随链接、普通文件检查、临时文件+原子 rename；禁止用户 tar。独立 [Go File Helper 原型](../internal/workspace/README.md) 提供本地可测契约，真实 Kiri 验证由 #9 承担。文件接口互斥、单文件 16 MiB、累计上传和下载各 64 MiB、tmpfs 128 MiB（计入 RAM），大数据必须批准更大 profile。不要单靠字符串或 inspect 证明安全。archive fallback 只有单独验证后才可启用。artifact 使用随机 ID、0700/0600、大小/所有权/TTL 约束，服务端不执行用户内容。
 
 ### 3.4 生命周期与恢复
 
