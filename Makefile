@@ -1,4 +1,4 @@
-.PHONY: build test fmt vet check clean
+.PHONY: build test test-helper fmt vet check clean
 build:
 	mkdir -p bin
 	go build -trimpath -o bin/sandboxd ./cmd/sandboxd
@@ -7,6 +7,8 @@ build:
 	go build -trimpath -o bin/sandbox-init ./cmd/sandbox-init
 test:
 	go test ./...
+test-helper:
+	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s images/python -v
 vet:
 	go vet ./...
 fmt:
@@ -15,5 +17,6 @@ check:
 	test -z "$$(gofmt -l cmd internal)"
 	go vet ./...
 	go test -race ./...
+	$(MAKE) test-helper
 clean:
 	rm -rf bin

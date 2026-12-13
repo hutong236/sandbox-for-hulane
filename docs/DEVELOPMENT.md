@@ -1,12 +1,12 @@
 # sandbox-for-hulane 开发实施文档
 
-版本：v0.0.1-dev / 2026-12-13。依据 [Plan v1.0 / R20](PLAN.md) §0–22，原文不修改。本文把设计转为开发合同；新增字段与拆分是实施提案，未实测。发生冲突以安全性更强的约束为准，修改基线必须记录 ADR。
+版本：v0.0.2-dev / 2026-12-13。依据 [Plan v1.0 / R20](PLAN.md) §0–22，原文不修改。本文把设计转为开发合同；新增字段与拆分是实施提案，未实测。发生冲突以安全性更强的约束为准，修改基线必须记录 ADR。
 
 ## 1. 产品边界与版本
 
 P0：可信操作者、单机、离线执行、每任务沙箱、串行命令、临时工作区。应用控制面负责认证授权、配额、执行、文件、审计与回收。Kiri 负责容器运行。不得为实现便利增加 Docker 透传、宿主目录挂载、镜像动态构建或真实业务凭据。P1 网络代理、持久工作区、OIDC、Web 与多节点；P2 独立 VM、Kubernetes、多 Provider。详细范围见 Plan §2/21。
 
-当前代码只完成仓库初始化：领域类型、Provider 接口、只读 identity probe、健康端点、CLI version/doctor、失败占位入口与单测。没有真实 Kiri 测试，不得将 Phase 0 标为完成。Go 1.23 为当前编译器基线，正式开发应锁定当时受支持版本；Docker SDK、SQLite driver、MCP SDK 暂不引入，在 POC 验证兼容性后锁定依赖及 go.sum。标准库优先，CLI 初版用 flag，后续是否 Cobra 由 ADR 决定。
+当前代码已完成初始化并交付 Phase 0 第一轮自动探针：领域类型、Provider 接口、只读 identity probe、管理员专用 poc、固定 Python POC 镜像模板和本地/模拟测试。详见 [Phase 0 指南](phase0.md)。Provider 的完整业务接口、sandbox-init 与 MCP 仍未实现。没有真实 Kiri 测试，不得将 Phase 0 标为完成。Go 1.23 为当前编译器基线，正式开发应锁定当时受支持版本；Docker SDK、SQLite driver、MCP SDK 暂不引入，在 POC 验证兼容性后锁定依赖及 go.sum。标准库优先，CLI 初版用 flag，后续是否 Cobra 由 ADR 决定。
 
 ## 2. 模块开发顺序
 

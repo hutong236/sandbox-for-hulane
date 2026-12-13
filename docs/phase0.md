@@ -1,0 +1,99 @@
+# Phase 0 — Kiri 兼容性与安全 POC（第一轮）
+
+版本 v0.0.2-dev，原始 [PLAN.md](PLAN.md) §17–18、§22 不变。此文档面向测试节点管理员，不面向 Agent。**真实 Kiri 尚未验证；G0 不通过；禁止把本工具暴露为网络沙箱服务。**
+
+## 1. 实现与边界
+
+| 模块 | 已实现 | 尚待验证/开发 |
+|---|---|---|
+| `sbxctl doctor` | 只读 ping/version、API 版本交集、拒绝非 Kiri/非 Unix socket | 发行版、socket 权限签核 |
+| `sbxctl poc` | 显式版本、镜像 digest、专用节点确认；固定探针和 JSON 报告 | Mac/Linux 分别真实运行 |
+| `internal/runtime/kiri/client.go` | 标准库 Unix HTTP、API 1.41–1.47 候选窗口、Docker upgrade、严格 multiplex、4 MiB capture、stdin half-close、ExecInspect | SDK 选型、真实版本兼容测试；候选窗口不代表已支持所有版本 |
+| `internal/runtime/kiri/poc.go` | image inspect，固定 profile，create→pre-start inspect→start→post-start inspect；超时/取消整容器回收 | 实机响应字段、镜像、进程与清理确认；断线/崩溃恢复 |
+| Python fixture | PID1 收养/回收原型、固定隔离/资源探针、FD 相对路径文件 helper、负向路径测试 | 同 UID 并发/残留进程审查、真实镜像构建、安全评估；未来生产 Go helper |
+| `sandboxd` | healthz，readyz 固定 503 | Phase 1 后按门禁开放业务 API |
+
+不自动下载镜像，不自动安装或启动 Kiri，不读取默认 Docker context，不允许操作者通过此 CLI 传任意命令或原始 HostConfig。执行时固定离线 profile；工具只对随机 `hulane-poc-*` 名称及 `org.hulane.phase0.run` label 匹配的对象做清理。普通容器并非独立 VM。Socket 真实路径/inode 检查是防误连接而非密码学身份验证。API 自报版本不可替代发行版可信来源和行为验证。
+
+## 2. 准备专用环境
+
+macOS 与 Linux VM 分别执行。Linux Kiri 直接使用宿主机内核；使用独立测试 VM，不与任何真实业务容器共用引擎。只用合成数据；管理员确认引擎与镜像来源、资源预算及无其他任务。记录平台、内核、Kiri 发行版及校验和、Go 版本、实际 Docker/MCP SDK 选型、镜像 SBOM、策略 `poc-v1`。当前 Go 1.23.2 是本次开发验证工具链，不是发行版支持声明。
+
+```bash
+git clone https://github.com/hutong236/sandbox-for-hulane.git
+cd sandbox-for-hulane
+make check
+make build
+./bin/sbxctl version
+docker context inspect kiri
+docker --context kiri version
+kiri doctor --json
+```
+
+macOS 专用测试 daemon 按官方文档禁用宿主 loopback (`KIRI_HOST_LOOPBACK=off`)，关闭任何不必要的 SSH agent/socket 共享。Linux 保护专用 socket（kiri 组等同 root 权限）。确认 context 输出的实际直连 Unix socket 路径（不接受最终路径是 symlink；不默认使用 `/var/run/docker.sock`）。环境变量与镜像命令示例由管理员显式设置：
+
+```bash
+export KIRI_SOCKET='/absolute/verified/kiri.sock'
+export KIRI_VERSION='REPLACE_WITH_VERIFIED_KIRIVERSION'
+./bin/sbxctl doctor --socket "$KIRI_SOCKET"
+```
+
+`doctor` 即使身份验证成功也返回 1：G0 尚未通过。这是预期行为。
+
+## 3. 准备固定 Python POC 镜像
+
+下面仅在专用测试节点使用获批的真实 digest 和专用测试 registry；字符串是占位符，**不直接复制运行**。不允许浮动 base tag。不向公共仓库推送任何测试数据或业务内容。
+
+```bash
+export PYTHON_BASE='python@sha256:REPLACE_WITH_APPROVED_BASE_DIGEST'
+export POC_TAG='TEST_REGISTRY/TEST_PROJECT/hulane-poc:0.0.2'
+docker --context kiri build \
+  --build-arg PYTHON_BASE="$PYTHON_BASE" \
+  -f images/python/Dockerfile.poc -t "$POC_TAG" images/python
+docker --context kiri push "$POC_TAG"
+# 记录推送返回的 manifest digest，使用准确 repository@sha256 引用
+export POC_IMAGE='TEST_REGISTRY/TEST_PROJECT/hulane-poc@sha256:REPLACE_WITH_APPROVED_FIXTURE_DIGEST'
+docker --context kiri pull "$POC_IMAGE"
+docker --context kiri image inspect "$POC_IMAGE"
+```
+
+批准实际架构、镜像 digest、SBOM、漏洞与来源；如果 registry 不可用或本地 API 不能解析 RepoDigests，记录阻断，不改为浮动 tag 或无审批镜像。`poc` 在任何 create 前检查本地精确 RepoDigest、image ID、linux OS、架构和隐式 Volume，再在容器启动前后比对 inspect。POC 镜像只用于固定脚本；没有安装真实业务软件、没有凭据。
+
+## 4. 自动探针
+
+```bash
+umask 077
+mkdir -p poc-evidence
+./bin/sbxctl poc \
+  --socket "$KIRI_SOCKET" \
+  --expect-kiri-version "$KIRI_VERSION" \
+  --image "$POC_IMAGE" \
+  --dedicated-test-node \
+  >poc-evidence/report.json 2>poc-evidence/cleanup.log
+```
+
+CLI 总运行 deadline 3 分钟；普通单次 exec 15 秒，固定 timeout/cancel 探针 2 秒，回收 context 独立最多 10 秒。程序在 create 前写随机名称与 label 至 stderr，保留以支持崩溃后对账。每个测试容器创建后先 inspect，再运行；失败停止后续步骤并尝试清理。出现故障时不得重跑以掩盖残留。报告中 `automated_probes_pass` 表示本轮自动子集通过；0 exit code **不代表 G0**。`g0_passed` 固定 false，未列出的用例视为未运行。
+
+| 检查 | 自动证据 | 必须补充的独立证据 |
+|---|---|---|
+| P0-A | identity、API 协商、指定版本与 socket inode | 发行版来源/真实权限、SDK/MCP 锁定 |
+| P0-image | 本地 RepoDigest/image ID | 镜像审批与 SBOM |
+| P0-B | 生命周期、非 TTY byte-exact stdout/stderr、非零 exit | Mac/Linux 实测 |
+| P0-C/E-basic | UID/GID、cap、NNP、seccomp 状态、EROFS、lo-only、常见 socket/挂载 | 实际 syscall 过滤、宿主边界、网络路径验证 |
+| P0-D-basic | cgroup v2 数值、tmpfs 容量/权限/flags | 受控 CPU/RAM/PID/tmpfs 压力与 swap 行为，节点监控 |
+| P0-F-basic | stdin EOF、普通文件、原子替换 helper、二进制回环与固定链接/路径/FIFO/超额拒绝 | 同 UID 竞态、设备/特殊文件、真实权限与安全审查 |
+| P0-G-timeout/cancel | 已升级 exec stream 后触发 deadline/cancel；整容器 kill/remove、ID 与名称均 404 | 实际进程/后台子进程消失的独立证据 |
+| P0-H | 暂无自动探针 | runtime 断线恢复、unknown exit、孤儿清理 |
+
+## 5. 手工门禁与异常恢复
+
+1. P0-D 压力测试由管理员在独立 VM 设置整体资源预算、监控及硬停止条件，分开验证 CPU 节流、memory.max、swap.max、pids.max、tmpfs 写入边界；若任何限制实际未生效即停测并阻断。
+2. P0-E 检查宿主测试服务、宿主文件、SSH/Docker socket 访问均被拒绝；Linux 用专用 VM，macOS 检查 host-loopback 配置。独立检验 syscall 过滤及 namespace；不要在生产系统测试。
+3. P0-F/G 评审 helper 逐级 `O_NOFOLLOW`、`fstat`、nlink、原子 rename 和文件限额，验证后台进程、进程组脱离和 PID1 回收。当前 fixture 假设串行且无其他用户进程，不能作为生产文件 Helper；没有完成对恶意同 UID 并发的审查。
+4. P0-H 在专用节点由管理员控制停止/恢复 Kiri，检查 unknown exit 时不会继续执行，socket 更换会拒绝继续，保留日志和未清理对象；重启后用原版本/直连 socket 再确认，仅回收标签匹配对象。当前工具不会自行停止 daemon，也无持久化 GC；断线期间清理失败为阻断。
+5. 异常时根据 `cleanup.log` 中准确名称、随机标签，对照 `docker --context kiri inspect <exact-name>` 确认运行时和标签；只有确认属于本次 POC 后才手工 `docker --context kiri rm -f -v <exact-id>`。核对 ID/名称均不存在；如果 create 响应丢失而暂时 404，继续检查是否迟到创建，不可立即宣称清理完成。**禁止使用全局 prune、按模糊前缀删除或自动回退到其它引擎。**
+6. 各平台填 [poc-report.md](poc-report.md)，记录版本、批准 digest、请求/行为、失败责任人及修复；真实测试证据只提交脱敏报告，不提交原始敏感日志或 token。
+
+## 6. 发布门禁
+
+本轮仍使用 Go 标准库最小 HTTP 客户端作为可审计 POC，不宣称 Docker Go SDK 已锁定；待实机兼容后按原 Plan 做 SDK/MCP 依赖选型及版本记录。所有自动及手工强制项、真实镜像和 Mac/Linux 独立签核完成后才可开启 G0。未通过不增加特权、网络、可写 root、宿主挂载或取消安全限制。`sandboxd` 与 MCP 业务执行仍关闭。

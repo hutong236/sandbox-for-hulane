@@ -1,0 +1,14 @@
+# Administrator must supply an approved, platform-specific Python base digest.
+# Do not pass floating tags; see docs/phase0.md.
+ARG PYTHON_BASE
+FROM ${PYTHON_BASE}
+USER 0:0
+RUN mkdir -p /workspace /home/sandbox /opt/hulane /readonly-probe \
+    && chown 1000:1000 /workspace /home/sandbox \
+    && chmod 0700 /workspace /home/sandbox \
+    && chmod 0777 /readonly-probe
+COPY --chmod=0444 poc_init.py poc_helper.py /opt/hulane/
+ENV HOME=/home/sandbox PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+USER 1000:1000
+WORKDIR /workspace
+ENTRYPOINT ["/usr/local/bin/python3", "/opt/hulane/poc_init.py"]

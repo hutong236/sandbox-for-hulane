@@ -1,4 +1,4 @@
-name: Go checks (scaffold only)
+name: Phase 0 checks (mock / local only)
 on:
   push:
   pull_request:
@@ -13,5 +13,8 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - run: make check
       - run: make build

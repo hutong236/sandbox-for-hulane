@@ -11,3 +11,7 @@
 *.pem
 /configs/local.*
 /artifacts/
+
+__pycache__/
+*.pyc
+/poc-evidence/
