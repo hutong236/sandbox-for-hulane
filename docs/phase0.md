@@ -6,6 +6,7 @@
 
 | 模块 | 已实现 | 尚待验证/开发 |
 |---|---|---|
+| Go File Helper（#2） | 独立 Linux 文件读写原型及测试，使用可信串行工作区 | #9 验证镜像内传输、挂载及系统调用策略，#17 处理生产集成 |
 | `sbxctl doctor` | 只读 ping/version、API 版本交集、拒绝非 Kiri/非 Unix socket | 发行版、socket 权限签核 |
 | `sbxctl poc` | 显式版本、镜像 digest、专用节点确认；固定探针、持久化意图和 JSON 报告 | Mac/Linux 分别真实运行 |
 | `internal/runtime/kiri/client.go` | 标准库 Unix HTTP、API 1.41–1.47 候选窗口、Docker upgrade、严格 multiplex、4 MiB capture、stdin half-close、ExecInspect | SDK 选型、真实版本兼容测试；候选窗口不代表已支持所有版本 |
@@ -128,3 +129,17 @@ CLI 总运行 deadline 5 分钟；普通单次 exec 15 秒，固定 timeout/canc
 历史上未使用 journal 的运行仍可用准确的 `--name` 和 `--id` 从原日志确认并恢复。已使用 journal 的容器应使用原日志记录恢复。`absence_confirmed=true` 提供本次 API 级证据，真实 daemon 重启、孤儿清理与 G0 签核由 #9 执行。
 
 POC 文件 Helper 增加逐级目录所有者、组/其他用户写权限、`st_dev` 边界及文件打开/临时文件 inode 一致性检查；同文件系统 bind mount、恶意同 UID 并发 rename 竞态及生产 Go Helper 审查仍不在已验收范围。
+
+## 8. Go Sandbox Init 原型（#3）
+
+`make build` 生成 `bin/sandbox-init`。原型只在经批准、以 1000:1000 启动的独立 Linux PID namespace 内作为 PID1 运行。stdin 与参数均不提供通用命令转发。用于 #9 的镜像须包含对该架构静态编译的二进制，并由受信任管理员将其设为唯一入口、锁定镜像 digest。现有 Python 镜像与 POC 仍使用原入口。
+
+| 调用 | 契约 |
+|---|---|
+| 无参数 | PID1 回收子进程。SIGTERM/SIGINT 启动一秒收尾。确认无未回收子进程且 procfs 仅剩 PID1 时退出 0。 |
+| `--reap-probe` | 在 PID1 启动固定内部子进程。收到实际成功退出且无残留时输出 `reap-ok`。非零退出、信号终止及不确定状态分别报告，测试窗口两秒。 |
+| `--check-idle` | 从同一 namespace 启动同一个二进制，核对 PID1 可执行文件与两次 procfs 观测。仅 PID1 与检查进程均满足条件时输出 `idle-ok`。 |
+
+部署端继续负责串行操作、判断运行时退出状态、强制截止时间与整容器回收。回收时不会根据 procfs 条目向其他进程广播信号。任何残留、超时、未知状态或诊断输出不完整均不得恢复该容器的使用。
+
+专用节点验收先核对批准的镜像、PID namespace 和身份，再分别验证固定子进程退出、容器信号、子进程回收和只读 idle 检查。用既有固定残留探针配对验证能检测残留及收尾异常。保存实际退出状态、日志和从宿主确认容器已回收的记录。macOS Kiri guest 与 Linux VM 两侧分别执行。PID1、信号传播、重领与 namespace 级清理归 #9 验收。
