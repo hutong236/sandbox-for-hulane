@@ -183,6 +183,7 @@ func TestLifecyclePreStartGateAndCleanup(t *testing.T) {
 			image := "fixture@sha256:" + strings.Repeat("b", 64)
 			imageID := "sha256:" + strings.Repeat("c", 64)
 			// Each request is serial, but the server may run handlers on different threads.
+			journalDir := privateTestJournal(t)
 			var lock sync.Mutex
 			var config map[string]any
 			var name string
@@ -198,6 +199,7 @@ func TestLifecyclePreStartGateAndCleanup(t *testing.T) {
 						return
 					}
 					name = r.URL.Query().Get("name")
+					readLifecycleStage(t, journalDir, name, stageCreateUncertain)
 					exists = true
 					w.WriteHeader(201)
 					json.NewEncoder(w).Encode(map[string]any{"Id": cid, "Warnings": []string{}})
@@ -212,6 +214,7 @@ func TestLifecyclePreStartGateAndCleanup(t *testing.T) {
 					}
 					json.NewEncoder(w).Encode(map[string]any{"Id": cid, "Image": imageID, "Name": "/" + name, "Config": config, "HostConfig": host, "State": map[string]bool{"Running": running}})
 				case r.Method == "POST" && path == "/containers/"+cid+"/start":
+					readLifecycleStage(t, journalDir, name, stageCreated)
 					started = true
 					running = true
 					w.WriteHeader(204)
@@ -219,6 +222,7 @@ func TestLifecyclePreStartGateAndCleanup(t *testing.T) {
 					running = false
 					w.WriteHeader(204)
 				case r.Method == "DELETE" && path == "/containers/"+cid:
+					readLifecycleStage(t, journalDir, name, stageCleanupPending)
 					exists = false
 					w.WriteHeader(204)
 				default:
@@ -232,7 +236,7 @@ func TestLifecyclePreStartGateAndCleanup(t *testing.T) {
 			defer c.close()
 			report := POCReport{ImageID: imageID}
 			called := false
-			e = c.withContainer(context.Background(), POCOptions{Image: image}, &report, "test", func(_ context.Context, id string) error {
+			e = c.withContainer(context.Background(), POCOptions{Image: image, Socket: p, ExpectedKiriVersion: "approved", JournalDir: journalDir, NodeID: "test-node"}, &report, "test", func(_ context.Context, id string) error {
 				called = true
 				if id != cid {
 					return errors.New("wrong ID")
@@ -276,5 +280,28 @@ func TestExecDeadlineAfterUpgrade(t *testing.T) {
 	r, e := c.execStream(ctx, id, nil)
 	if !r.Started || e == nil || ctx.Err() != context.DeadlineExceeded {
 		t.Fatalf("%+v err=%v ctx=%v", r, e, ctx.Err())
+	}
+}
+
+func privateTestJournal(t *testing.T) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "intents")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func readLifecycleStage(t *testing.T, dir, name string, want intentStage) {
+	t.Helper()
+	run := strings.TrimPrefix(name, "hulane-poc-")
+	data, err := os.ReadFile(filepath.Join(dir, run+".json"))
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	var record pocIntent
+	if err := json.Unmarshal(data, &record); err != nil || record.Stage != want {
+		t.Errorf("expected persisted %s before runtime mutation; got %s, %v", want, record.Stage, err)
 	}
 }
