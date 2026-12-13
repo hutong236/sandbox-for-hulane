@@ -23,6 +23,10 @@
 | P0-G | timeout/cancel/后台进程终止、inspect 确认缺失 | 待测 | 待测 | T07/T10 |
 | P0-H | runtime 断线/恢复、unknown exit 拒绝继续 | 待测 | 待测 | T13 |
 
+## POC 意图持久化（#4）
+
+- 本地 Unix API 模拟检查记录先于 create/start/delete 持久化，并覆盖迟到创建、身份不匹配、删除失败及重复恢复。真实 daemon 重启与文件系统耐久性由 #9 记录。
+
 ## 本轮代码及本地测试（非实机证据）
 
 - `make check`：Go 格式、vet、race、Python helper 单测通过。

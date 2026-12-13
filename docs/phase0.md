@@ -7,9 +7,9 @@
 | 模块 | 已实现 | 尚待验证/开发 |
 |---|---|---|
 | `sbxctl doctor` | 只读 ping/version、API 版本交集、拒绝非 Kiri/非 Unix socket | 发行版、socket 权限签核 |
-| `sbxctl poc` | 显式版本、镜像 digest、专用节点确认；固定探针和 JSON 报告 | Mac/Linux 分别真实运行 |
+| `sbxctl poc` | 显式版本、镜像 digest、专用节点确认；固定探针、持久化意图和 JSON 报告 | Mac/Linux 分别真实运行 |
 | `internal/runtime/kiri/client.go` | 标准库 Unix HTTP、API 1.41–1.47 候选窗口、Docker upgrade、严格 multiplex、4 MiB capture、stdin half-close、ExecInspect | SDK 选型、真实版本兼容测试；候选窗口不代表已支持所有版本 |
-| `sbxctl poc-recover` | 原始完整 ID/名称/归属/镜像校验及独立清理 | 真实断线后同一节点确认 |
+| `sbxctl poc-recover` | 原始 journal、精确 ID/名称/归属/镜像校验及独立清理 | 真实断线后同一节点确认 |
 | `internal/runtime/kiri/poc.go` | image inspect，固定 profile，create→pre-start inspect→start→post-start inspect；超时/取消整容器回收；后台与可选压力探针 | 实机响应字段、镜像、进程与清理确认；断线/崩溃恢复 |
 | Python fixture | PID1 收养/回收原型、固定隔离/资源探针、FD 相对路径文件 helper、负向路径测试 | 同 UID 并发/残留进程审查、真实镜像构建、安全评估；未来生产 Go helper |
 | `sandboxd` | healthz，readyz 固定 503 | Phase 1 后按门禁开放业务 API |
@@ -65,15 +65,19 @@ docker --context kiri image inspect "$POC_IMAGE"
 ```bash
 umask 077
 mkdir -p poc-evidence
+export POC_NODE_ID='REPLACE_WITH_STABLE_DEDICATED_NODE_ID'
+export POC_JOURNAL_DIR='/absolute/private/path/for-poc-intents'
+mkdir -m 0700 "$POC_JOURNAL_DIR"  # 每个专用节点只需建立一次
 ./bin/sbxctl poc \
   --socket "$KIRI_SOCKET" \
   --expect-kiri-version "$KIRI_VERSION" \
   --image "$POC_IMAGE" \
+  --node-id "$POC_NODE_ID" --journal-dir "$POC_JOURNAL_DIR" \
   --dedicated-test-node \
   >poc-evidence/report.json 2>poc-evidence/cleanup.log
 ```
 
-CLI 总运行 deadline 5 分钟；普通单次 exec 15 秒，固定 timeout/cancel 探针 2 秒，回收 context 独立最多 10 秒。程序在 create 前写随机名称与 label 至 stderr，create 成功后再记录完整 ID，保留以支持崩溃后对账。每个测试容器创建后先 inspect，再运行；失败停止后续步骤并尝试清理。出现故障时不得重跑以掩盖残留。报告中 `automated_probes_pass` 表示本轮自动子集通过；0 exit code **不代表 G0**。`g0_passed` 固定 false，未列出的用例视为未运行。第二轮报告必须包含所有选中自动探针及相应清理 PASS 各一次；缺失或重复必需项、FAIL 均使 `automated_probes_pass=false`。
+CLI 总运行 deadline 5 分钟；普通单次 exec 15 秒，固定 timeout/cancel 探针 2 秒，回收 context 独立最多 10 秒。程序在 create 前持久化精确名称及标签，取得完整 ID 后先持久化再启动。整理证据时保留原 journal 和 stderr。每个测试容器创建后先 inspect，再运行；失败停止后续步骤并尝试清理。出现故障时不得重跑以掩盖残留。报告中 `automated_probes_pass` 表示本轮自动子集通过；0 exit code **不代表 G0**。`g0_passed` 固定 false，未列出的用例视为未运行。第二轮报告必须包含所有选中自动探针及相应清理 PASS 各一次；缺失或重复必需项、FAIL 均使 `automated_probes_pass=false`。
 
 | 检查 | 自动证据 | 必须补充的独立证据 |
 |---|---|---|
@@ -105,17 +109,22 @@ CLI 总运行 deadline 5 分钟；普通单次 exec 15 秒，固定 timeout/canc
 
 **压力测试默认关闭。** 仅在管理员批准、无其他任务、独立 VM 且至少有两个可调度 CPU 的节点上，确认资源预算及监控后，才在上文 `sbxctl poc` 命令追加 `--pressure`。独立容器先运行隔离及 cgroup 检查，然后有限地运行 2 个约 1 秒 CPU worker（要求 nr_throttled 增加）、最多 128 次 fork 尝试（子进程最长等待 4 秒，要求 EAGAIN 且 pids.events max 增加）、最多 33 MiB 写入 32 MiB `/tmp`（要求 ENOSPC），每项失败立即停止。压力容器独立回收，`pressure_requested` 记录是否启用。CPU 节流未观察到不能通过；不通过提高权限规避。内存/swap 压力、主机网络/文件边界及宿主进程消失仍须独立验证。严禁直接在宿主 Python 运行这些压力函数。
 
-真实断线由管理员在原专用节点操作；先保留原始 `cleanup.log` 和报告，不自动启动 daemon，不在异常节点再次执行 POC。确认恢复的 Kiri 是同一节点和已批准发行版、原容器完整 ID/名称/镜像均可从原始证据得到后，使用：
+真实断线由管理员在原专用节点操作。保留原 journal、日志和报告，暂停该节点上的 POC。日志目录须为管理员所有的 0700 本地持久化目录，祖先路径和内容由管理员专管，确认继承及扩展 ACL 均未授予其他主体读写权限，支持独占锁、原子 rename 和同步操作。每个节点使用不同且在重启后仍稳定的 `POC_NODE_ID`（小写字母、数字、点、下划线或短横线）。记录默认位于版本库之外，具体的 `<JOURNAL_RUN>.json` 及其锁文件应留在原节点。
+
+核对现有日志和运行记录，从精确的容器名称 `hulane-poc-<32-hex-run>` 中取原始运行号。恢复示例：
 
 ```bash
 ./bin/sbxctl poc-recover \
   --socket "$KIRI_SOCKET" \
   --expect-kiri-version "$KIRI_VERSION" \
   --image "$POC_IMAGE" \
-  --name "$ORIGINAL_POC_NAME" --id "$ORIGINAL_FULL_CONTAINER_ID" \
+  --node-id "$POC_NODE_ID" --journal-dir "$POC_JOURNAL_DIR" \
+  --journal-run "$ORIGINAL_JOURNAL_RUN" \
   --dedicated-test-node --confirm-remove
 ```
 
-该命令只回收经确认归属的原完整 ID，不扫描、不按前缀删除、不恢复执行。若 ID 已 404，仍须名称 404；若创建响应丢失、缺少原 ID 或可能迟到创建，则禁止自动恢复，保留意图人工核对。即便 `absence_confirmed=true` 也仅是本次检查的 API 证据，G0 固定 false。
+仅在节点标签、运行标签、名称、完整容器 ID 和两种镜像身份相符时回收。新日志记录从 `prepared` 到 `create_uncertain`，取得完整 ID 时推进为 `created`，清理前写 `cleanup_pending`，确认 ID 与名称均未找到后写 `absent_verified`。只有符合只读对账条件的确切对象可以补录完整 ID。若创建结果未知且按精确名称查询返回 404，保持 `create_uncertain`，由管理员调查迟到创建。保留终态记录和锁文件，重复恢复只复查缺失。
+
+历史上未使用 journal 的运行仍可用准确的 `--name` 和 `--id` 从原日志确认并恢复。已使用 journal 的容器应使用原日志记录恢复。`absence_confirmed=true` 提供本次 API 级证据，真实 daemon 重启、孤儿清理与 G0 签核由 #9 执行。
 
 POC 文件 Helper 增加逐级目录所有者、组/其他用户写权限、`st_dev` 边界及文件打开/临时文件 inode 一致性检查；同文件系统 bind mount、恶意同 UID 并发 rename 竞态及生产 Go Helper 审查仍不在已验收范围。
