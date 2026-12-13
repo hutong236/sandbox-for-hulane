@@ -1,0 +1,29 @@
+# Future configuration contract; not consumed by v0.0.1-dev.
+server:
+  listen: 127.0.0.1:8097
+  auth_token_file: /path/to/private/token
+runtime:
+  provider: kiri
+  socket: /path/to/verified/kiri/docker.sock
+  require_identity: kiri
+limits:
+  max_sandboxes: 4
+  max_per_owner: 2
+  max_pending_jobs: 16
+  max_exec_seconds: 120
+  max_output_bytes: 4194304
+  max_file_bytes: 16777216
+  hard_ttl_seconds: 1800
+  gc_interval_seconds: 15
+  min_free_disk_bytes: 2147483648
+profiles:
+  python-data:
+    image: 'agent-sandbox-python@sha256:<approved-digest>'
+    uid: 1000
+    gid: 1000
+    network: none
+    readonly_rootfs: true
+    cpu: 1
+    memory_mib: 512
+    pids: 128
+    workspace_mib: 128

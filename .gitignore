@@ -1,0 +1,13 @@
+/bin/
+/dist/
+*.db
+*.db-wal
+*.db-shm
+*.log
+.env
+.env.*
+!.env.example
+/token
+*.pem
+/configs/local.*
+/artifacts/
