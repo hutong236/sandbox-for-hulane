@@ -12,6 +12,8 @@
 - [ ] P0-04 验证安全 helper stdin/stdout、FD 路径、后台检测、cancel/timeout 整容器清理 T03/T06/T07/T10。（第二轮加入固定脱离会话子进程检测、目录权限/文件系统检查及回归测试；Go File Helper 原型见 #2。实机和生产 Helper 审查待办）
 - [ ] P0-05 记录 runtime 断线及恢复、POC 报告，G0 门禁签核；失败项禁止降级。（第二轮加入按已知 ID 的 poc-recover、模拟断线/拒绝越权/失败测试、必需探针完整性判断；真实断线恢复、G0 签核待办）
 
+Go Sandbox Init 原型及本地验证见 #3。P0-04 的真实 PID1、残留检测及回收证据待 #9。
+
 ## Phase 1 — 5–8 人日（依赖 G0）
 - [ ] P1-01 完善 domain DTO/error/state/CAS 规则及单测。
 - [ ] P1-02 Kiri provider 全接口，固定 profile 及模板镜像。
