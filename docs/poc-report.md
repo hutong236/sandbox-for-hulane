@@ -39,3 +39,9 @@
 - Python 本地新增合成 `/proc` 进程列表、stat 解析、缺少 PID 1/自身拒绝、可被组/其他用户写入的父目录拒绝测试；未在宿主运行压力或后台 fork fixture。
 - 新代码待实机：后台子进程身份/脱离会话/PPID 与容器回收；可选 CPU/PID/tmpfs 压力；断线后按原始 ID 清理。内存/swap、宿主边界、生产 Go Helper 和依赖锁定仍待办。
 - 证据要求：`poc-v2` 和新批准 fixture digest；默认与 `--pressure` 两类报告分开保存；不能用本地模拟证明 G0。上一轮 GitHub CI 已成功（mock/local）；本轮真实 Kiri 仍 BLOCKED。
+
+## 第三轮 · Go File Helper（#2）
+
+- macOS arm64，Go 1.23.12。make check、make build 和 go test ./... 通过。既有 Python 测试 8 项通过。独立 CLI 的非 Linux 拒绝路径经实际进程退出状态验证。
+- Linux amd64、arm64 的 CLI 和测试二进制交叉编译通过。Linux 文件调用的执行证据见 #2 PR 对应的 GitHub Actions 记录。
+- Mac 上现有 Kiri 0.3.2 的只读身份检查通过，协商 API 1.47，ready=false。P0-F 的镜像内文件传输、真实挂载与 seccomp 兼容性仍待专用节点验证。
