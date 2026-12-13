@@ -2,6 +2,8 @@
 
 状态定义：`[x]` 仅限已验收动作；`[ ]` 保留至实际验证完成。Phase 0 第二轮代码状态见括号；模拟测试不代替实机验收。估算来自 Plan §17，非交付承诺。
 
+任务已映射为独立 GitHub Issue，详见 [Issue 映射表](ISSUE_MAP.md)；实时执行 Plan、依赖及 PR 由对应 Issue 维护。原有验收勾选不因创建 Issue 或 PR 而变化。
+
 ## Phase 0 — 3–5 人日
 - [x] P0-00 初始化 Go 模块、原始 Plan、ADR、开发文档、骨架和只读 identity probe。
 - [ ] P0-01 在 Mac/Linux 专用环境安装固定 Kiri release，记录 digest、权限、API/SDK，锁定支持中的 Go、Docker/MCP SDK。（待实机与依赖选型；POC 暂使用标准库）
