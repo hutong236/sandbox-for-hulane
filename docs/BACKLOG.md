@@ -8,7 +8,7 @@
 - [x] P0-00 初始化 Go 模块、原始 Plan、ADR、开发文档、骨架和只读 identity probe。
 - [ ] P0-01 在 Mac/Linux 专用环境安装固定 Kiri release，记录 digest、权限、API/SDK，锁定支持中的 Go、Docker/MCP SDK。（待实机与依赖选型；Kiri API 客户端暂使用标准库）
 - [ ] P0-02 实现真实探针 create/start/exec/inspect/delete、版本协商、stream/exit code，批准固定镜像。（第一轮代码与模拟测试已交付；实机和镜像审批待办）
-- [ ] P0-03 验证 UID、权限、readonly、资源、swap、tmpfs、网络及 host boundary；记录证据 T01/T02/T04/T05。（第二轮加入可选 CPU/PID/tmpfs 行为压力探针；内存/swap 实际压力、宿主边界和全部实机待验证）
+- [ ] P0-03 验证 UID、权限、readonly、资源、swap、tmpfs、网络及 host boundary；记录证据 T01/T02/T04/T05。（第二轮加入可选 CPU/PID/tmpfs 行为压力探针；Memory/Swap 原型和模拟测试见 #5，实际压力、宿主边界和全部实机待验证）
 - [ ] P0-04 验证安全 helper stdin/stdout、FD 路径、后台检测、cancel/timeout 整容器清理 T03/T06/T07/T10。（第二轮加入固定脱离会话子进程检测、目录权限/文件系统检查及回归测试；Go File Helper 原型见 #2。实机和生产 Helper 审查待办）
 - [ ] P0-05 记录 runtime 断线及恢复、POC 报告，G0 门禁签核；失败项禁止降级。（第二轮加入按已知 ID 的 poc-recover、模拟断线/拒绝越权/失败测试、必需探针完整性判断；持久化意图及模拟恢复见 #4。真实断线恢复、G0 签核待办）
 

@@ -52,6 +52,8 @@ func run(args []string) int {
 		version := f.String("expect-kiri-version", "", "exact approved KiriVersion")
 		image := f.String("image", "", "approved locally available fixture image repo@sha256:digest")
 		dedicated := f.Bool("dedicated-test-node", false, "acknowledge isolated disposable node and synthetic data only")
+		memoryPressure := f.Bool("memory-pressure", false, "opt in to the bounded memory and swap probe on an approved node")
+		confirmMemoryWatchdog := f.Bool("confirm-memory-watchdog", false, "confirm a separate host watchdog and approved memory budget")
 		pressure := f.Bool("pressure", false, "opt in to bounded CPU/PID/tmpfs pressure on dedicated node")
 		journalDir := f.String("journal-dir", "", "absolute path of an existing private 0700 POC journal directory")
 		node := f.String("node-id", "", "stable dedicated node ID for this runtime")
@@ -62,7 +64,12 @@ func run(args []string) int {
 		defer stop()
 		ctx, cancel := context.WithTimeout(sigctx, 5*time.Minute)
 		defer cancel()
-		report := kiri.RunPOC(ctx, kiri.POCOptions{Socket: *socket, ExpectedKiriVersion: *version, Image: *image, DedicatedTestNode: *dedicated, Pressure: *pressure, JournalDir: *journalDir, NodeID: *node, Announce: os.Stderr})
+		report := kiri.RunPOC(ctx, kiri.POCOptions{
+			Socket: *socket, ExpectedKiriVersion: *version, Image: *image,
+			DedicatedTestNode: *dedicated, JournalDir: *journalDir, NodeID: *node,
+			Pressure: *pressure, MemoryPressure: *memoryPressure,
+			ConfirmMemoryWatchdog: *confirmMemoryWatchdog, Announce: os.Stderr,
+		})
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
 		if err := enc.Encode(report); err != nil {

@@ -31,6 +31,9 @@ type POCOptions struct {
 	Pressure                           bool
 	// Announce is an optional operator log. The journal provides durable recovery.
 	Announce io.Writer
+
+	MemoryPressure        bool
+	ConfirmMemoryWatchdog bool
 }
 type Check struct {
 	ID     string `json:"id"`
@@ -52,6 +55,9 @@ type POCReport struct {
 	AutomatedPass     bool            `json:"automated_probes_pass"`
 	G0Passed          bool            `json:"g0_passed"`
 	PressureRequested bool            `json:"pressure_requested"`
+
+	MemoryPressureRequested bool                    `json:"memory_pressure_requested"`
+	MemoryEvidence          *MemoryPressureEvidence `json:"memory_pressure_evidence,omitempty"`
 }
 
 func (r *POCReport) add(id, status, detail string) {
@@ -65,18 +71,23 @@ func (r *POCReport) finish() {
 	if r.PressureRequested {
 		required = append(required, "P0-D-pressure-cleanup", "P0-D-cpu", "P0-D-pids", "P0-D-tmpfs", "P0-D-pressure")
 	}
+	if r.MemoryPressureRequested {
+		required = append(required, memoryProbeID, memoryProbeID+"-cleanup", "P0-D-memory", "P0-D-swap")
+	}
 	seen := make(map[string]int)
+	passing := make(map[string]bool)
 	r.AutomatedPass = true
 	for _, c := range r.Checks {
 		if c.Status == "FAIL" || (c.Status != "PASS" && c.Status != "PENDING") {
 			r.AutomatedPass = false
 		}
+		seen[c.ID]++
 		if c.Status == "PASS" {
-			seen[c.ID]++
+			passing[c.ID] = true
 		}
 	}
 	for _, id := range required {
-		if seen[id] != 1 {
+		if seen[id] != 1 || !passing[id] {
 			r.AutomatedPass = false
 		}
 	}
@@ -361,7 +372,12 @@ func (c *client) checkExec(ctx context.Context, id string, argv []string, stdin,
 // Independent memory/swap pressure, host-boundary and restart tests remain mandatory.
 func RunPOC(ctx context.Context, opt POCOptions) (r POCReport) {
 	r = POCReport{StartedAt: time.Now().UTC(), Platform: runtime.GOOS + "/" + runtime.GOARCH, Image: opt.Image, Policy: PolicyRevision, PressureRequested: opt.Pressure, Checks: []Check{}}
+	r.MemoryPressureRequested = opt.MemoryPressure
 	defer r.finish() // r is the named result; deferred mutation is included in the report.
+	if opt.MemoryPressure && !opt.ConfirmMemoryWatchdog {
+		r.fail("P0-input", errors.New("an independent host watchdog and approved memory budget must be confirmed for memory pressure"))
+		return
+	}
 	if !opt.DedicatedTestNode || !digestRE.MatchString(opt.Image) || strings.TrimSpace(opt.ExpectedKiriVersion) == "" {
 		r.fail("P0-input", errors.New("dedicated node acknowledgement, approved repository@sha256 digest and exact Kiri version required"))
 		return
@@ -520,7 +536,23 @@ func RunPOC(ctx context.Context, opt POCOptions) (r POCReport) {
 	} else {
 		r.add("P0-D-pressure", "PENDING", "optional --pressure not requested; CPU/PID/tmpfs behavior not run")
 	}
-	r.add("P0-D-memory-swap", "PENDING", "actual memory enforcement and swap behavior require independent dedicated host test")
+	if opt.MemoryPressure {
+		err = c.withContainer(ctx, opt, &r, memoryProbeID, func(ctx context.Context, container string) error {
+			return c.probeMemory(ctx, container, &r)
+		})
+		if err != nil {
+			if r.MemoryEvidence == nil {
+				r.add("P0-D-memory", "FAIL", "no valid memory fixture evidence was collected")
+				r.add("P0-D-swap", "PENDING", "no valid swap fixture evidence was collected")
+			}
+			r.fail(memoryProbeID, err)
+			return
+		}
+		r.ok(memoryProbeID, "fixed fixture completed and exact container absence was confirmed")
+	} else {
+		r.add("P0-D-memory", "PENDING", "optional memory pressure not requested")
+		r.add("P0-D-swap", "PENDING", "optional memory pressure not requested")
+	}
 	r.add("P0-E-host-boundary", "PENDING", "verify host loopback, socket/SSH forwarding, host namespace and filesystem boundary independently")
 	r.add("P0-F-review", "PENDING", "review helper FD races and approved production image/SBOM")
 	r.add("P0-G-host-confirm", "PENDING", "independent host evidence for descendant removal and PID1 behavior")

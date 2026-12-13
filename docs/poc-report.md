@@ -27,6 +27,10 @@
 
 - 本地 Unix API 模拟检查记录先于 create/start/delete 持久化，并覆盖迟到创建、身份不匹配、删除失败及重复恢复。真实 daemon 重启与文件系统耐久性由 #9 记录。
 
+## Memory / Swap 探针（#5）
+
+- 本地与模拟测试分别覆盖 cgroup 数字解析、证据归因和 Go 截止后的精确容器清理。真实压力、guest 可用 swap 和独立宿主 watchdog 证据由 #9 保存。
+
 ## 本轮代码及本地测试（非实机证据）
 
 - `make check`：Go 格式、vet、race、Python helper 单测通过。

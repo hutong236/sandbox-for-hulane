@@ -91,6 +91,16 @@ CLI 总运行 deadline 5 分钟；普通单次 exec 15 秒，固定 timeout/canc
 | P0-G-timeout/cancel | 已升级 exec stream 后触发 deadline/cancel；整容器 kill/remove、ID 与名称均 404 | 第二轮固定脱离会话子进程、PID/starttime 与 PPID 检测；实际宿主侧消失仍需独立证据 |
 | P0-H | `poc-recover` 重新识别 Kiri、完整 ID/名称/标签/镜像检查，独立清理与缺失确认 | 管理员控制真实 runtime 断线恢复、unknown exit、孤儿清理 |
 
+### Memory / Swap（#5）
+
+`--memory-pressure` 独立于原有 `--pressure`，默认关闭。专用环境仅运行一个固定压力容器。管理员与外部 watchdog 负责独占调度整个 Kiri 节点，避免并行启动多个 CLI 或其他负载。前置签核须记录 #8 批准的运行时及镜像、外部 watchdog、节点余量和异常时回收手段。完成确认后，以现有 `sbxctl poc` 参数追加 `--memory-pressure --confirm-memory-watchdog`。普通 CI 不启动该容器。
+
+容器脚本首先核对隔离和 cgroup v2 归属，检查 512 MiB 内存和零 swap 限额，同时要求 guest MemAvailable 至少 1 GiB。单个子进程最多触页 520 MiB，在 4 秒内停止尝试，父监督 6 秒后终止仍未退出的 worker。CLI 为压力本身设置 10 秒截止，保留独立的整容器清理窗口。监测到 swap 使用或超过观测预算时立即停止。有效的非零 swap 采样记录为失败，监督者主动终止不计为 OOM 证据。宿主异常时由外部 watchdog 停止并核实容器已回收。全过程不提高内存、swap 或运行时权限限额。
+
+`memory_pressure_evidence` 保存前后 memory.current、本地 max/oom/oom_kill、swap current/max/peak/events 和 worker 信号。Memory 通过需要本地三个事件计数均增加，且固定子进程确实以 SIGKILL 终止。Swap 通过需要 guest 有 active swap、观察到该 cgroup 的拒绝且其 current/peak 均为零。缺少 active swap、峰值或拒绝证据时保留 PENDING，记录真实限制并在 #9 复核。退出码 137 或配置值不能单独作为证据。
+
+选择此探针时还要求对应精确容器清理检查通过。#9 采集宿主与 guest 的独立监控先后值及实际清理状态。当前模拟与 Linux CI 只覆盖解析、评分、选项和超时回收路径。
+
 ## 5. 手工门禁与异常恢复
 
 1. P0-D 压力测试由管理员在独立 VM 设置整体资源预算、监控及硬停止条件，分开验证 CPU 节流、memory.max、swap.max、pids.max、tmpfs 写入边界；若任何限制实际未生效即停测并阻断。
