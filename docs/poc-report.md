@@ -23,6 +23,10 @@
 | P0-G | timeout/cancel/后台进程终止、inspect 确认缺失 | 待测 | 待测 | T07/T10 |
 | P0-H | runtime 断线/恢复、unknown exit 拒绝继续 | 待测 | 待测 | T13 |
 
+## POC 意图持久化（#4）
+
+- 本地 Unix API 模拟检查记录先于 create/start/delete 持久化，并覆盖迟到创建、身份不匹配、删除失败及重复恢复。真实 daemon 重启与文件系统耐久性由 #9 记录。
+
 ## Memory / Swap 探针（#5）
 
 - 本地与模拟测试分别覆盖 cgroup 数字解析、证据归因和 Go 截止后的精确容器清理。真实压力、guest 可用 swap 和独立宿主 watchdog 证据由 #9 保存。
@@ -37,9 +41,19 @@
 
 每次记录实际请求、退出码、运行时状态及脱敏证据路径。标记 PASS/FAIL/BLOCKED，列失败复现、修复责任人、替代方案和是否阻断。任一强制项未通过不能进入可执行服务开发门禁 G0；不得因不兼容而降级安全策略。
 
+## Go Sandbox Init 本地验证（#3）
+
+- 测试覆盖合成 procfs、状态变化、wait4 回收序列、真实测试子进程与非 Linux 拒绝。两个 Kiri 节点中的 PID1 信号、孤儿收养和整容器清理证据由 #9 记录。
+
 ## 第二轮本地验证（非真实 Kiri）
 
 - `make check`、`make build`；Go 新增恢复矩阵（错误版本、镜像、标签、缺确认、ID/名称冲突、断线、删除失败与成功/已缺失）及报告必需项完整性测试。
 - Python 本地新增合成 `/proc` 进程列表、stat 解析、缺少 PID 1/自身拒绝、可被组/其他用户写入的父目录拒绝测试；未在宿主运行压力或后台 fork fixture。
 - 新代码待实机：后台子进程身份/脱离会话/PPID 与容器回收；可选 CPU/PID/tmpfs 压力；断线后按原始 ID 清理。内存/swap、宿主边界、生产 Go Helper 和依赖锁定仍待办。
 - 证据要求：`poc-v2` 和新批准 fixture digest；默认与 `--pressure` 两类报告分开保存；不能用本地模拟证明 G0。上一轮 GitHub CI 已成功（mock/local）；本轮真实 Kiri 仍 BLOCKED。
+
+## 第三轮 · Go File Helper（#2）
+
+- macOS arm64，Go 1.23.12。make check、make build 和 go test ./... 通过。既有 Python 测试 8 项通过。独立 CLI 的非 Linux 拒绝路径经实际进程退出状态验证。
+- Linux amd64、arm64 的 CLI 和测试二进制交叉编译通过。Linux 文件调用的执行证据见 #2 PR 对应的 GitHub Actions 记录。
+- Mac 上现有 Kiri 0.3.2 的只读身份检查通过，协商 API 1.47，ready=false。P0-F 的镜像内文件传输、真实挂载与 seccomp 兼容性仍待专用节点验证。

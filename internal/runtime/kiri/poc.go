@@ -17,6 +17,7 @@ import (
 
 const PolicyRevision = "poc-v2"
 const labelKey = "org.hulane.phase0.run"
+const nodeLabelKey = "org.hulane.phase0.node"
 const python = "/usr/local/bin/python3"
 const helper = "/opt/hulane/poc_helper.py"
 const behavior = "/opt/hulane/poc_behavior.py"
@@ -25,9 +26,10 @@ const initScript = "/opt/hulane/poc_init.py"
 // POCOptions is intentionally administrator-only, not a service/Agent API.
 type POCOptions struct {
 	Socket, ExpectedKiriVersion, Image string
+	JournalDir, NodeID                 string
 	DedicatedTestNode                  bool
 	Pressure                           bool
-	// Announce is called before create. Operators should retain stderr for crash recovery.
+	// Announce is an optional operator log. The journal provides durable recovery.
 	Announce io.Writer
 
 	MemoryPressure        bool
@@ -39,19 +41,20 @@ type Check struct {
 	Detail string `json:"detail"`
 }
 type POCReport struct {
-	StartedAt         time.Time `json:"started_at"`
-	Platform          string    `json:"platform"`
-	Identity          Identity  `json:"identity"`
-	NegotiatedAPI     string    `json:"negotiated_api,omitempty"`
-	Image             string    `json:"image"`
-	ImageID           string    `json:"image_id,omitempty"`
-	ImageArchitecture string    `json:"image_architecture,omitempty"`
-	Policy            string    `json:"policy_revision"`
-	Checks            []Check   `json:"checks"`
-	Containers        []string  `json:"container_names,omitempty"`
-	AutomatedPass     bool      `json:"automated_probes_pass"`
-	G0Passed          bool      `json:"g0_passed"`
-	PressureRequested bool      `json:"pressure_requested"`
+	StartedAt         time.Time       `json:"started_at"`
+	Platform          string          `json:"platform"`
+	Identity          Identity        `json:"identity"`
+	NegotiatedAPI     string          `json:"negotiated_api,omitempty"`
+	Image             string          `json:"image"`
+	ImageID           string          `json:"image_id,omitempty"`
+	ImageArchitecture string          `json:"image_architecture,omitempty"`
+	Policy            string          `json:"policy_revision"`
+	Checks            []Check         `json:"checks"`
+	Intents           []IntentSummary `json:"intents,omitempty"`
+	Containers        []string        `json:"container_names,omitempty"`
+	AutomatedPass     bool            `json:"automated_probes_pass"`
+	G0Passed          bool            `json:"g0_passed"`
+	PressureRequested bool            `json:"pressure_requested"`
 
 	MemoryPressureRequested bool                    `json:"memory_pressure_requested"`
 	MemoryEvidence          *MemoryPressureEvidence `json:"memory_pressure_evidence,omitempty"`
@@ -208,6 +211,10 @@ func makeRun() (string, error) {
 func (c *client) cleanup(name, run, knownID string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	return c.cleanupMatching(ctx, name, run, knownID, nil)
+}
+
+func (c *client) cleanupMatching(ctx context.Context, name, run, knownID string, intent *pocIntent) error {
 	key := name
 	if objectIDRE.MatchString(knownID) {
 		key = knownID
@@ -228,6 +235,12 @@ func (c *client) cleanup(name, run, knownID string) error {
 	if !objectIDRE.MatchString(s.ID) || (objectIDRE.MatchString(knownID) && s.ID != knownID) || s.Config.Labels[labelKey] != run || (s.Name != name && s.Name != "/"+name) {
 		return errors.New("cleanup refused: ownership mismatch")
 	}
+	if intent != nil {
+		named, err := c.inspect(ctx, name)
+		if err != nil || !intent.matches(s) || !intent.matches(named) || named.ID != s.ID {
+			return errors.New("cleanup refused: journal ownership or image mismatch")
+		}
+	}
 	// Force removal is only for this exact verified POC object. Never prune.
 	if s.State.Running == nil {
 		return errors.New("cleanup refused: missing runtime state")
@@ -237,7 +250,11 @@ func (c *client) cleanup(name, run, knownID string) error {
 			return err
 		}
 	}
-	if err = c.json(ctx, http.MethodDelete, "/containers/"+s.ID+"?force=true&v=true", nil, nil, 204, 404); err != nil {
+	query := "?force=true&v=true"
+	if intent != nil {
+		query = "?force=true&v=false"
+	}
+	if err = c.json(ctx, http.MethodDelete, "/containers/"+s.ID+query, nil, nil, 204, 404); err != nil {
 		return err
 	}
 	if _, err = c.inspect(ctx, s.ID); !isStatus(err, 404) {
@@ -255,40 +272,61 @@ func (c *client) withContainer(ctx context.Context, opt POCOptions, r *POCReport
 	if err != nil {
 		return err
 	}
-	name := "hulane-poc-" + run
+	journal, err := openIntentJournal(opt.JournalDir, run)
+	if err != nil {
+		return err
+	}
+	defer journal.close()
+	intent := newPOCIntent(opt, run, r.ImageID, c.version)
+	if err := journal.begin(intent); err != nil {
+		return err
+	}
+	name := intent.Name
 	r.Containers = append(r.Containers, name)
+	defer func() { r.Intents = append(r.Intents, intent.summary()) }()
 	if opt.Announce != nil {
 		if _, err = fmt.Fprintf(opt.Announce, "phase0: %s name=%s label=%s=%s\n", id, name, labelKey, run); err != nil {
 			return err
 		}
 	}
-	knownID := ""
+	if err := journal.advance(&intent, stageCreateUncertain, ""); err != nil {
+		return err
+	}
 	defer func() {
-		if e := c.cleanup(name, run, knownID); e != nil {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if e := c.reconcileIntent(cleanupCtx, journal, &intent); e != nil {
 			r.fail(id+"-cleanup", e)
 			err = errors.Join(err, e)
 		} else {
-			r.ok(id+"-cleanup", "verified container absence (ID/name when present)")
+			r.ok(id+"-cleanup", "verified and recorded exact container ID and name absence")
 		}
 	}()
 	var result struct {
 		ID       string `json:"Id"`
 		Warnings []string
 	}
+	config := profile(opt.Image, run)
+	config["Labels"] = map[string]string{labelKey: run, nodeLabelKey: intent.Node}
 	createCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	err = c.json(createCtx, "POST", "/containers/create?name="+url.QueryEscape(name), profile(opt.Image, run), &result, 201)
+	err = c.json(createCtx, "POST", "/containers/create?name="+url.QueryEscape(name), config, &result, 201)
 	cancel()
 	if err != nil {
 		return err
 	}
-	knownID = result.ID
-	if objectIDRE.MatchString(knownID) && opt.Announce != nil {
-		if _, err = fmt.Fprintf(opt.Announce, "phase0: %s name=%s id=%s label=%s=%s\n", id, name, knownID, labelKey, run); err != nil {
+	if !objectIDRE.MatchString(result.ID) {
+		return errors.New("invalid create response")
+	}
+	if err := journal.advance(&intent, stageCreated, result.ID); err != nil {
+		return err
+	}
+	if opt.Announce != nil {
+		if _, err = fmt.Fprintf(opt.Announce, "phase0: %s name=%s id=%s label=%s=%s\n", id, name, result.ID, labelKey, run); err != nil {
 			return err
 		}
 	}
-	if !objectIDRE.MatchString(result.ID) || len(result.Warnings) != 0 {
-		return errors.New("invalid create response or runtime warnings")
+	if len(result.Warnings) != 0 {
+		return errors.New("runtime gave create warnings")
 	}
 	startCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -296,8 +334,8 @@ func (c *client) withContainer(ctx context.Context, opt POCOptions, r *POCReport
 	if err != nil {
 		return err
 	}
-	if before.ID != result.ID {
-		return errors.New("pre-start inspect ID mismatch")
+	if !intent.matches(before) {
+		return errors.New("pre-start inspect identity mismatch")
 	}
 	if err = verifyProfile(before, name, run, opt.Image, r.ImageID, false); err != nil {
 		return err
@@ -309,8 +347,8 @@ func (c *client) withContainer(ctx context.Context, opt POCOptions, r *POCReport
 	if err != nil {
 		return err
 	}
-	if s.ID != result.ID {
-		return errors.New("inspect ID mismatch")
+	if !intent.matches(s) {
+		return errors.New("inspect identity mismatch")
 	}
 	if err = verifyProfile(s, name, run, opt.Image, r.ImageID, true); err != nil {
 		return err
@@ -367,6 +405,16 @@ func RunPOC(ctx context.Context, opt POCOptions) (r POCReport) {
 	}
 	r.NegotiatedAPI = c.version
 	r.ok("P0-A", "exact Kiri version and common API range verified (self-reported identity)")
+	if !absoluteJournalPath(opt.Socket) || !absoluteJournalPath(opt.JournalDir) || !nodeIDRE.MatchString(opt.NodeID) || !kiriRelease.MatchString(opt.ExpectedKiriVersion) {
+		r.fail("P0-journal", errJournal)
+		return
+	}
+	dir, err := openPrivateJournalDir(opt.JournalDir)
+	if err != nil {
+		r.fail("P0-journal", err)
+		return
+	}
+	dir.Close()
 	// No image pull. Check the exact locally stored RepoDigest before creating.
 	var img struct {
 		ID           string `json:"Id"`
